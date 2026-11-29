@@ -218,3 +218,33 @@ this checks the protocol and frame shape, not visual rendering quality.
 
 For each experiment, record the code commit, dependency versions, simulator version,
 track, random seed, evaluation metrics, and inference time.
+
+### Live cockpit
+
+Start DonkeySim and run `python -m donkeycar_app.cockpit_server` from the repository root.
+Open <http://127.0.0.1:8765>, select a 9728 or 2048 single-frame checkpoint, and click
+**启动驾驶**. Stop the drive before selecting another model. Use the cockpit in place
+of the notebook driving cell. It connects to port 9091 on Generated Road with throttle 0.15.
+
+The cockpit requests 640 × 480 camera frames and forwards the simulator's encoded images
+directly to the browser. The page displays the received dimensions. Model inference uses
+a resized 160 × 120 RGB frame. Camera and inference readings update independently.
+
+For the native simulator view, run DonkeySim in windowed mode. Select
+**模拟器窗口** and choose the DonkeySim window in the browser
+picker. The window appears beside telemetry with the car camera inset.
+Select **全屏** for presentation mode, or **返回车载相机** to stop
+window sharing. If the embedded browser blocks capture, open the same local
+URL in Edge or Chrome. The window capture stays in the local browser.
+
+The oscilloscope shows the last 20 seconds of received steering and CTE readings.
+Steering uses a fixed ±1 scale. CTE scales to the visible samples. Starting a
+new drive clears the plots. Stopping holds the last trace for inspection.
+
+The monitor briefly shows the [world-line number](https://steinsgate.jp/octet/story.html)
+on startup and skips the animation when reduced motion is enabled. A static
+Lorenz attractor serves as the standby test card. The needle follows model
+steering from −1 to +1. The six tubes above the monitor show local time.
+Their layered digits are adapted from
+[MMM-Nixie](https://github.com/TTigges/MMM-Nixie/tree/7890b7d3676b65793bc6bdae56ef0d9d6293bf4f)
+under its [MIT license](../../src/donkeycar_app/cockpit/MMM-Nixie-LICENSE.txt).
