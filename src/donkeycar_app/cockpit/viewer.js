@@ -1,0 +1,98 @@
+import { resetTraces, sample } from "./traces.js";
+const el = id => document.getElementById(id);
+const model = el("model"), camera = el("camera");
+camera.onload = () => { el("resolution").textContent = camera.naturalWidth + " × " + camera.naturalHeight; };
+
+const statusLabels = {
+  Ready: "待命", Driving: "驾驶中", Stopped: "已停止",
+  "Loading checkpoint": "载入模型中", "Connecting to DonkeySim on 9091": "正在连接模拟器"
+};
+
+async function connect() {
+  const models = await (await fetch("/models")).json();
+  for (const key of models) {
+    const [run, weights] = key.replace("resnet50_single_frame_", "").split("/");
+    const [family, ...stamp] = run.split("-");
+    // Put the selectable recipe first so the narrow panel can show it.
+    model.add(new Option(`${family} · ${weights} · ${stamp.join("-")}`, key));
+  }
+  const events = new EventSource("/live");
+  events.onmessage = ({data}) => {
+    const state = JSON.parse(data);
+    document.body.classList.toggle("driving", state.status === "Driving");
+    if (state.status === "Loading checkpoint") resetTraces();
+    if (state.status === "Driving") sample(state.metrics);
+    if (state.image) camera.src = "data:image/jpeg;base64," + state.image;
+    if (state.image === null) {
+      camera.removeAttribute("src");
+      el("resolution").textContent = "—";
+    }
+    if (state.active) model.value = state.model;
+    model.disabled = state.active || !models.length;
+    const status = models.length ? (statusLabels[state.status] ?? state.status) : "未找到单帧模型权重";
+    if (el("status").textContent !== status) el("status").textContent = status;
+    el("feed-state").textContent = !state.active && camera.hasAttribute("src") ? "车载相机 · 定格" : "车载相机";
+    el("start").disabled = state.active || !models.length;
+    el("stop").disabled = !state.active;
+    for (const key of ["speed","cte","steering","inference_ms"]) {
+      el(key).textContent = state.metrics?.[key]?.toFixed(2) ?? "—";
+    }
+    const steering = state.metrics?.steering;
+    el("needle").hidden = !Number.isFinite(steering);
+    if (Number.isFinite(steering)) el("needle").style.transform = `rotate(${steering * 48}deg)`;
+  };
+  events.onerror = () => {
+    document.body.classList.remove("driving");
+    el("status").textContent = "连接中断，正在重连…";
+    el("start").disabled = el("stop").disabled = true;
+  };
+}
+for (const action of ["start","stop"]) {
+  el(action).onclick = async () => {
+    try {
+      const result = await fetch("/" + action, {method:"POST", body:JSON.stringify(model.value)});
+      if (!result.ok) throw Error(result.statusText);
+    } catch (error) { el("status").textContent = error.message; }
+  };
+}
+connect().catch(error => { el("status").textContent = error.message; });
+
+const video = el("window-feed");
+function endWindowView() {
+  video.srcObject?.getTracks().forEach(track => track.stop());
+  video.srcObject = null;
+  el("screen").classList.remove("shared");
+  el("share").textContent = "模拟器窗口";
+}
+el("share").onclick = async () => {
+  el("view-status").textContent = "";
+  if (video.srcObject) return endWindowView();
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    el("view-status").textContent = "请在 Edge 或 Chrome 中打开驾驶舱，再选择 DonkeySim 窗口。";
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {displaySurface:"window", frameRate:{ideal:30}}, audio:false
+    });
+    video.srcObject = stream;
+    stream.getVideoTracks()[0].onended = endWindowView;
+    await video.play();
+    el("screen").classList.add("shared");
+    el("share").textContent = "返回车载相机";
+  } catch (error) {
+    endWindowView();
+    el("view-status").textContent = error.name === "NotAllowedError"
+      ? "窗口共享已取消或被浏览器拦截，可在 Edge 或 Chrome 中重新选择 DonkeySim。"
+      : error.message;
+  }
+};
+el("full").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await el("stage").requestFullscreen();
+  } catch { el("view-status").textContent = "当前浏览器无法切换全屏。"; }
+};
+document.addEventListener("fullscreenchange", () => {
+  el("full").textContent = document.fullscreenElement ? "退出全屏" : "全屏 ↗";
+});

@@ -98,7 +98,10 @@ def close_simulator(env, viewer):
         except OSError:
             pass  # A disconnected socket may already be shut down.
         finally:
-            env.close()
+            if env is None:
+                viewer.quit()
+            else:
+                env.close()
 
 
 def lane_offset(frame):
