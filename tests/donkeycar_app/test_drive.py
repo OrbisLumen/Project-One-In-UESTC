@@ -57,8 +57,12 @@ def test_drive_uses_new_observation_until_episode_ends():
     assert [row["terminated"] for row in csv.DictReader(log)] == ["False", "True"]
 
 
-def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypatch):
-    tmp_path = tmp_path_factory.mktemp("cockpit", numbered=False)
+@pytest.mark.parametrize("options, seed, count, status", [
+    ({}, 1234, 1, "Stopped"),
+    ({"max_steps": 2, "road_seed": 0}, 0, 2, "Reached the limit of 2 steps."),
+])
+def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypatch, options, seed, count, status):
+    tmp_path = tmp_path_factory.mktemp(f"cockpit-{count}", numbered=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "src/donkeycar_app").mkdir(parents=True)
@@ -89,14 +93,15 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
     def step(action):
         events.append("step")
         np.testing.assert_allclose(action, [0.25, 0.15])
-        cockpit.stop.set()
+        if not options:
+            cockpit.stop.set()
         return frame, 0, False, False, dict(cte=0.4, speed=1, hit="none", lap_count=0)
 
     def make_env(track, *, conf):
         assert track == "donkey-generated-roads-v0"
         assert conf == {"host": "127.0.0.1", "port": 9091}
         events.append("connect")
-        handler = SimpleNamespace(loaded=True, fns={}, observe=lambda: None,
+        handler = SimpleNamespace(loaded=True, layout=[-1], fns={}, observe=lambda: None,
                                   blocking_send=lambda msg: events.append("brake"))
         client = SimpleNamespace(aborted=False, do_process_msgs=True, th=SimpleNamespace(is_alive=lambda: True),
                                  s=SimpleNamespace(shutdown=lambda how: None))
@@ -105,19 +110,30 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
                                close=lambda: events.append("close"))
 
     monkeypatch.setattr(drive_app.gym, "make", make_env)
-    cockpit.start(key)
+    seeds = iter([3114514, 1234])
+    monkeypatch.setattr(cockpit_server, "randrange", lambda _stop: next(seeds))
+    monkeypatch.setattr(cockpit_server, "sample_layout", lambda handler: handler.layout)
+
+    def rebuild_layout(handler, selected_seed):
+        events.append(("road", selected_seed))
+        handler.layout = [selected_seed]
+        return handler.layout
+
+    monkeypatch.setattr(cockpit_server, "rebuild_layout", rebuild_layout)
+    cockpit.start(key, **options)
     cockpit.worker.join(timeout=5)
 
     assert not cockpit.worker.is_alive()
-    assert events == ["warmup", "connect", "reset", "predict", "step", "brake"]
-    assert cockpit.state["status"] == "Stopped" and not cockpit.state["active"]
+    assert events == ["warmup", "connect", ("road", seed), "reset"] + ["predict", "step"] * count + ["brake"]
+    assert cockpit.state["status"] == status and not cockpit.state["active"]
+    assert cockpit.state["road_seed"] == seed and cockpit.state["max_steps"] == options.get("max_steps", 2000)
     assert cockpit.state["metrics"]["steering"] == 0.25
     image_path = cockpit.state["image"]
     with Image.open(image_path) as saved:
         np.testing.assert_array_equal(np.asarray(saved), frame)
     with image_path.with_name(f"{image_path.parent.name}.csv").open(newline="") as log:
-        [row] = csv.DictReader(log)
-    assert row["image"] == image_path.name and float(row["cte"]) == 0.4
+        rows = list(csv.DictReader(log))
+    assert len(rows) == count and rows[-1]["image"] == image_path.name and float(rows[-1]["cte"]) == 0.4
     with cockpit.simulator_session():
         assert events.count("connect") == 1
     cockpit.disconnect_simulator()
@@ -130,7 +146,8 @@ def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatc
     handler = SimpleNamespace(layout=[0])
 
     @contextmanager
-    def simulator_session():
+    def simulator_session(*, road_seed):
+        cockpit.prepare_road(handler, road_seed)
         yield SimpleNamespace(unwrapped=SimpleNamespace(viewer=SimpleNamespace(handler=handler)))
 
     def rebuild_layout(sim_handler, seed):
@@ -150,7 +167,7 @@ def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatc
         assert handler.layout == [expected]
 
     handler.layout = [0]
-    cockpit.prepare_road(handler)
+    cockpit.prepare_road(handler, 5678)
     assert handler.layout == [5678]
 
 

@@ -11,7 +11,7 @@ from random import randrange
 from threading import Condition, Event, Lock, Thread
 
 from donkeycar_app.collect_seeded import LayoutMismatch, rebuild_layout, sample_layout
-from donkeycar_app.drive import brake_simulator, run_drive, simulator_environment, telemetry_connected
+from donkeycar_app.drive import DEFAULT_MAX_STEPS, brake_simulator, run_drive, simulator_environment, telemetry_connected
 from donkeycar_app.steering_models import GlobalSteeringResNet, SpatialSteeringResNet
 from donkeycar_app.window_stream import LOCAL_CAPTURE, capture_frames, find_donkeysim_window
 from mydezero import cuda
@@ -20,6 +20,7 @@ SITE = Path(__file__).with_name("cockpit")
 ROAD_SPLITS = Path(__file__).resolve().parents[2] / "examples/donkeycar/road-seed-splits.json"
 FAMILIES = {"spatial_9728": SpatialSteeringResNet, "global_2048": GlobalSteeringResNet}
 LOCAL_HOSTS = {"127.0.0.1:8765", "localhost:8765"}
+MAX_ROAD_SEED = 2**31 - 1
 
 
 class Cockpit:
@@ -38,7 +39,7 @@ class Cockpit:
         self.control = Lock()
         self.stop = Event()
         self.worker = None
-        self.state = dict(status="Ready", active=False, switching_road=False, road_seed=None)
+        self.state = dict(status="Ready", active=False, switching_road=False, road_seed=None, max_steps=DEFAULT_MAX_STEPS)
 
     def publish(self, **changes):
         with self.changed:
@@ -50,7 +51,7 @@ class Cockpit:
         self.connection.close()
 
     @contextmanager
-    def simulator_session(self, *, verify_road=False):
+    def simulator_session(self, *, road_seed=None):
         if self.simulator is not None and not telemetry_connected(self.simulator.unwrapped.viewer.client):
             self.disconnect_simulator()
         if self.simulator is None:
@@ -58,8 +59,8 @@ class Cockpit:
             self.simulator = self.connection.enter_context(simulator_environment(stop_event=self.stop))
         viewer = self.simulator.unwrapped.viewer
         try:
-            if verify_road and not self.stop.is_set():
-                self.prepare_road(viewer.handler)
+            if road_seed is not None and not self.stop.is_set():
+                self.prepare_road(viewer.handler, road_seed)
             yield self.simulator
         except (ConnectionError, TimeoutError, SystemExit):
             self.disconnect_simulator()
@@ -71,23 +72,29 @@ class Cockpit:
                 else:
                     self.disconnect_simulator()
 
-    def start(self, key):
+    def random_road_seed(self):
+        blocked = self.excluded_seeds | {self.state["road_seed"]}
+        seed = randrange(MAX_ROAD_SEED + 1)
+        while seed in blocked:
+            seed = randrange(MAX_ROAD_SEED + 1)
+        return seed
+
+    def start(self, key, *, max_steps=DEFAULT_MAX_STEPS, road_seed=None):
         with self.control:
             if self.worker and self.worker.is_alive():
                 raise RuntimeError("DonkeySim is already in use")
+            if road_seed is None:
+                road_seed = self.random_road_seed()
             self.stop.clear()
-            self.publish(status="Loading checkpoint", active=True, model=key, image=None, metrics={})
-            self.worker = Thread(target=self.drive, args=self.models[key], daemon=True)
+            self.publish(status="Loading checkpoint", active=True, model=key, image=None, metrics={}, max_steps=max_steps)
+            self.worker = Thread(target=self.drive, args=(*self.models[key], max_steps, road_seed), daemon=True)
             self.worker.start()
 
     def change_road(self):
         with self.control:
             if self.worker and self.worker.is_alive():
                 raise RuntimeError("DonkeySim is already in use")
-            blocked = self.excluded_seeds | {self.state["road_seed"]}
-            seed = randrange(2**31)
-            while seed in blocked:
-                seed = randrange(2**31)
+            seed = self.random_road_seed()
             self.stop.clear()
             self.publish(status="Switching road", switching_road=True, image=None, metrics={})
             self.worker = Thread(target=self.load_road, args=(seed,), daemon=True)
@@ -95,31 +102,31 @@ class Cockpit:
 
     def load_road(self, seed):
         status = "Stopped"
-        road_seed = self.state["road_seed"]
         try:
-            with self.simulator_session() as env:
+            with self.simulator_session(road_seed=seed):
                 if self.stop.is_set():
                     return
-                handler = env.unwrapped.viewer.handler
-                previous = sample_layout(handler)
-                layout = rebuild_layout(handler, seed)
-                if layout == previous:
-                    raise LayoutMismatch("DonkeySim did not change the road. Restart DonkeySim and retry.")
-            self.road_layout = layout
-            road_seed, status = seed, "Road ready"
+            status = "Road ready"
         except Exception as error:
             status = str(error)
             logging.exception("Road change failed")
         finally:
-            self.publish(status=status, switching_road=False, road_seed=road_seed)
+            self.publish(status=status, switching_road=False)
 
-    def prepare_road(self, handler):
-        if self.road_layout is None or sample_layout(handler) == self.road_layout:
+    def prepare_road(self, handler, seed):
+        previous = sample_layout(handler)
+        expected = self.road_layout if seed == self.state["road_seed"] else None
+        if expected is not None and previous == expected:
             return
-        if rebuild_layout(handler, self.state["road_seed"]) != self.road_layout:
+        layout = rebuild_layout(handler, seed)
+        if expected is not None and layout != expected:
             raise LayoutMismatch("DonkeySim did not restore the selected road.")
+        if layout == previous:
+            raise LayoutMismatch("DonkeySim did not change the road. Restart DonkeySim and retry.")
+        self.road_layout = layout
+        self.publish(road_seed=seed)
 
-    def drive(self, checkpoint, model_class):
+    def drive(self, checkpoint, model_class, max_steps, road_seed):
         status = "Stopped"
         try:
             model = model_class()
@@ -134,8 +141,8 @@ class Cockpit:
                 self.publish(status="Driving", image=image_path, metrics=metrics)
 
             log_prefix = re.sub(r"[^A-Za-z0-9_-]", "_", f"{checkpoint.parent.name}-{checkpoint.stem}")
-            status = run_drive(model.steer, log_prefix=log_prefix, stop_event=self.stop, on_step=publish_step,
-                               environment=self.simulator_session(verify_road=True))
+            status = run_drive(model.steer, max_steps=max_steps, log_prefix=log_prefix, stop_event=self.stop,
+                               on_step=publish_step, environment=self.simulator_session(road_seed=road_seed))
         except SystemExit:
             status = "DonkeySim telemetry stopped. See the server log."
         except Exception as error:
@@ -229,13 +236,26 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length <= 2048:
-                    raise ValueError
-                key = json.loads(self.rfile.read(length))
+                    raise ValueError("Expected drive options")
+                options = json.loads(self.rfile.read(length))
+                if isinstance(options, str):
+                    options = {"model": options, "road_seed": cockpit.state["road_seed"]}
+                if not isinstance(options, dict):
+                    raise ValueError("Expected drive options")
+                key = options.get("model")
                 if not isinstance(key, str) or key not in cockpit.models:
-                    raise ValueError
-                cockpit.start(key)
-            except ValueError:
-                return self.send_error(400, "Select an available checkpoint")
+                    raise ValueError("Select an available checkpoint")
+                max_steps = options.get("max_steps", DEFAULT_MAX_STEPS)
+                if type(max_steps) is not int or not 1 <= max_steps < 2**53:
+                    raise ValueError("Use a positive integer for max_steps")
+                road_seed = options.get("road_seed")
+                if road_seed is not None and (type(road_seed) is not int or not 0 <= road_seed <= MAX_ROAD_SEED):
+                    raise ValueError("Use an integer road seed between 0 and 2147483647")
+                cockpit.start(key, max_steps=max_steps, road_seed=road_seed)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return self.send_error(400, "Invalid drive options")
+            except ValueError as error:
+                return self.send_error(400, str(error))
             except RuntimeError as error:
                 return self.send_error(409, str(error))
         elif self.path == "/change-road":

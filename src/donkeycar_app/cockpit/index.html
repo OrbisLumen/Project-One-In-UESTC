@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>第零观察室 · MyDeZero 驾驶终端</title>
-  <link rel="stylesheet" href="cockpit.css?v=window-stream">
+  <link rel="stylesheet" href="cockpit.css?v=drive-options">
 </head>
 <body>
   <main id="stage">
@@ -63,6 +63,18 @@
         <div class="drive-controls">
           <label for="model">模型权重</label>
           <select id="model" disabled></select>
+          <div class="drive-options">
+            <div>
+              <label for="max-steps">最长步数</label>
+              <input id="max-steps" type="number" min="1" max="9007199254740991" step="1" value="2000"
+                     inputmode="numeric" disabled>
+            </div>
+            <div>
+              <label for="seed-input">道路种子</label>
+              <input id="seed-input" type="number" min="0" max="2147483647" step="1" placeholder="留空随机"
+                     inputmode="numeric" disabled>
+            </div>
+          </div>
           <div class="actions">
             <button type="button" id="start" disabled>启动驾驶</button>
             <button type="button" id="stop" disabled>停止</button>
@@ -96,6 +108,6 @@
     </section>
   </main>
   <script type="module" src="instruments.js"></script>
-  <script type="module" src="viewer.js?v=road-seed-status"></script>
+  <script type="module" src="viewer.js?v=drive-options"></script>
 </body>
 </html>

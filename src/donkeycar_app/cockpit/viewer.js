@@ -1,9 +1,10 @@
 import { resetTraces, sample } from "./traces.js";
 const el = id => document.getElementById(id);
 const model = el("model"), camera = el("camera");
+const maxSteps = el("max-steps"), seedInput = el("seed-input");
 const screen = el("screen"), share = el("share");
 const windowFeed = el("window-feed"), video = el("window-share");
-let localCapture, windowEvents, driveActive;
+let localCapture, windowEvents, driveActive, filledRoadSeed;
 
 function updateCameraLabel() {
   if (screen.classList.contains("shared")) return;
@@ -37,6 +38,7 @@ async function connect() {
     const state = JSON.parse(data);
     const busy = state.active || state.switching_road;
     const canChangeRoad = typeof state.switching_road === "boolean";
+    const canSetDriveOptions = Number.isInteger(state.max_steps);
     document.body.classList.toggle("driving", state.status === "Driving");
     if (state.status === "Loading checkpoint" || state.switching_road) resetTraces();
     if (state.status === "Driving") sample(state.metrics);
@@ -50,11 +52,15 @@ async function connect() {
     model.disabled = busy || !models.length;
     let status = state.status === "Ready" && !models.length
       ? "未找到单帧模型权重" : (statusLabels[state.status] ?? state.status);
-    if (!canChangeRoad && !state.active) status = "请重启驾驶舱服务以启用换地图";
+    if (!canSetDriveOptions && !state.active) status = "请重启驾驶舱服务以启用驾驶参数";
     if (el("status").textContent !== status) el("status").textContent = status;
-    el("start").disabled = busy || !models.length;
+    el("start").disabled = busy || !canSetDriveOptions || !models.length;
     el("stop").disabled = !state.active;
     el("change-road").disabled = busy || !canChangeRoad;
+    maxSteps.disabled = seedInput.disabled = busy || !canSetDriveOptions;
+    const readySeed = state.status === "Road ready" ? state.road_seed : null;
+    if (readySeed != null && readySeed !== filledRoadSeed) seedInput.value = readySeed;
+    filledRoadSeed = readySeed;
     const seed = state.road_seed == null ? "" : ` · 种子 ${state.road_seed}`;
     if (el("road-seed").textContent !== seed) el("road-seed").textContent = seed;
     for (const key of ["speed","cte","steering","inference_ms"]) {
@@ -68,15 +74,22 @@ async function connect() {
     document.body.classList.remove("driving");
     el("status").textContent = "连接中断，正在重连…";
     el("start").disabled = el("stop").disabled = el("change-road").disabled = true;
+    maxSteps.disabled = seedInput.disabled = true;
   };
 }
 for (const action of ["start","stop","change-road"]) {
   el(action).onclick = async () => {
     try {
-      const result = await fetch("/" + action, {
-        method: "POST",
-        body: action === "start" ? JSON.stringify(model.value) : undefined
-      });
+      let body;
+      if (action === "start") {
+        if (!maxSteps.reportValidity() || !seedInput.reportValidity()) return;
+        body = JSON.stringify({
+          model: model.value,
+          max_steps: maxSteps.value === "" ? undefined : maxSteps.valueAsNumber,
+          road_seed: seedInput.value === "" ? null : seedInput.valueAsNumber
+        });
+      }
+      const result = await fetch("/" + action, {method: "POST", body});
       if (!result.ok) throw Error(result.statusText);
     } catch (error) { el("status").textContent = error.message; }
   };

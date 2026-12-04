@@ -22,6 +22,7 @@ from donkeycar_app.record import DEFAULT_TRACK
 
 
 DEFAULT_TELEMETRY_TIMEOUT = 5.0
+DEFAULT_MAX_STEPS = 2000
 
 
 def _project_root():
@@ -236,7 +237,7 @@ def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_d
 
 
 def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
-              throttle=None, target_speed=None, max_steps=2000, telemetry_timeout=DEFAULT_TELEMETRY_TIMEOUT,
+              throttle=None, target_speed=None, max_steps=DEFAULT_MAX_STEPS, telemetry_timeout=DEFAULT_TELEMETRY_TIMEOUT,
               log_dir=None, lane_assist=False, log_prefix=None, stop_event=None, on_step=None,
               environment=None):
     """Drive one episode and return its final status.

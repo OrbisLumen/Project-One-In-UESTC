@@ -226,11 +226,13 @@ Open <http://127.0.0.1:8765>, select a 9728 or 2048 single-frame checkpoint, and
 **启动驾驶**. Stop the drive before selecting another model. Use the cockpit in place
 of the notebook driving cell. It connects to port 9091 on Generated Road with throttle 0.15.
 
-While stopped, select **换地图** to rebuild Generated Road with a random seed outside
-the [training, validation, and test splits](../../examples/donkeycar/road-seed-splits.json).
-The page shows the seed after the simulator loads the new layout. The next drive
-verifies that layout before resetting the car. The cockpit keeps the simulator
-connection across stops so the same connection can regenerate the road again.
+Set **最长步数** to a positive integer, or use the default of 2000. Enter a seed in
+**道路种子** to drive a specific layout. A blank field picks a new random seed at
+each start. Random choices exclude the current seed and the
+[training, validation, and test splits](../../examples/donkeycar/road-seed-splits.json).
+While stopped, select **换地图** to generate a random layout and fill in its seed.
+The cockpit keeps the simulator connection across stops so it can regenerate the
+road again and verifies the selected layout before resetting the car.
 If an earlier simulator client left road generation unavailable, restart
 DonkeySim before changing the road.
 

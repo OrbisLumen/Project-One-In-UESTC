@@ -264,7 +264,7 @@ h1 {
 .feed-label { gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 #resolution { font: 12px var(--mono); color: var(--phosphor); }
 .view-controls { gap: 6px; }
-button, select {
+button, select, .drive-options input {
   border: 1px solid #5b6254;
   border-radius: 3px;
   color: var(--paper);
@@ -294,7 +294,7 @@ button:active:enabled { transform: translateY(1px); }
 .driving .indicator i { background: var(--phosphor); box-shadow: 0 0 7px #91e4c980; }
 .drive-controls { padding: 16px; }
 .drive-controls label, .dial-heading span, dt { color: var(--muted); font-size: 13px; }
-select {
+select, .drive-options input {
   width: 100%;
   margin: 6px 0 11px;
   padding: 10px 6px;
@@ -302,6 +302,8 @@ select {
   font: 13px var(--mono);
 }
 option { background: #161b17; }
+.drive-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.drive-options input::placeholder { color: var(--muted); }
 .actions { gap: 8px; }
 .actions button { flex: 1; }
 #start { flex: 2; background: #eab179; border-color: #f6c796; color: #251a10; font-weight: 700; }
