@@ -57,11 +57,11 @@ def test_drive_uses_new_observation_until_episode_ends():
     assert [row["terminated"] for row in csv.DictReader(log)] == ["False", "True"]
 
 
-@pytest.mark.parametrize("options, seed, count, status", [
-    ({}, 1234, 1, "Stopped"),
-    ({"max_steps": 2, "road_seed": 0}, 0, 2, "Reached the limit of 2 steps."),
+@pytest.mark.parametrize("options, count, status", [
+    ({}, 1, "Stopped"),
+    ({"max_steps": 2, "road_seed": 0}, 2, "Reached the limit of 2 steps."),
 ])
-def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypatch, options, seed, count, status):
+def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypatch, options, count, status):
     tmp_path = tmp_path_factory.mktemp(f"cockpit-{count}", numbered=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").touch()
@@ -85,6 +85,11 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
     monkeypatch.setitem(cockpit_server.FAMILIES, "spatial_9728", Model)
     monkeypatch.setattr(cuda, "gpu_enable", False)
     cockpit = cockpit_server.Cockpit()
+    # Pick the blocked and free seeds from the real splits file, so this test
+    # keeps exercising the exclusion if the experiment splits ever change.
+    blocked_seed = min(cockpit.excluded_seeds)
+    seed = options.get("road_seed", next(candidate for candidate in range(1, 100000)
+                                         if candidate not in cockpit.excluded_seeds))
 
     def reset():
         events.append("reset")
@@ -110,7 +115,7 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
                                close=lambda: events.append("close"))
 
     monkeypatch.setattr(drive_app.gym, "make", make_env)
-    seeds = iter([3114514, 1234])
+    seeds = iter([blocked_seed, seed])
     monkeypatch.setattr(cockpit_server, "randrange", lambda _stop: next(seeds))
     monkeypatch.setattr(cockpit_server, "sample_layout", lambda handler: handler.layout)
 
@@ -142,7 +147,11 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
 
 def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatch):
     cockpit = cockpit_server.Cockpit()
-    seeds = iter([3114514, 8594374, 67676767, 1234, 1234, 5678])
+    # Draw the blocked candidates from the real splits file and the accepted
+    # ones from outside it, so this test follows the splits if they change.
+    blocked = sorted(cockpit.excluded_seeds)
+    free = [candidate for candidate in range(1, 100000) if candidate not in cockpit.excluded_seeds][:2]
+    seeds = iter(blocked[:3] + [free[0], free[0], free[1]])
     handler = SimpleNamespace(layout=[0])
 
     @contextmanager
@@ -159,7 +168,7 @@ def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatc
     monkeypatch.setattr(cockpit_server, "sample_layout", lambda sim_handler: sim_handler.layout)
     monkeypatch.setattr(cockpit_server, "rebuild_layout", rebuild_layout)
 
-    for expected in (1234, 5678):
+    for expected in free:
         cockpit.change_road()
         cockpit.worker.join(timeout=5)
         assert cockpit.state["status"] == "Road ready"
@@ -167,8 +176,8 @@ def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatc
         assert handler.layout == [expected]
 
     handler.layout = [0]
-    cockpit.prepare_road(handler, 5678)
-    assert handler.layout == [5678]
+    cockpit.prepare_road(handler, free[1])
+    assert handler.layout == [free[1]]
 
 
 @pytest.mark.parametrize("offset_px", [-18, 18, None])
@@ -276,6 +285,27 @@ def test_cli_exits_on_telemetry_failure_and_preserves_csv(tmp_path, monkeypatch,
         np.testing.assert_array_equal(np.asarray(saved), np.ones((2, 3, 3), dtype=np.uint8))
     expected = [("brake", "1")] if brake_expected else []
     assert cleanup == expected + [("shutdown", socket.SHUT_RDWR), ("close", None)]
+
+
+def test_cli_exits_cleanly_when_simulator_setup_fails(tmp_path, capsys):
+    @contextmanager
+    def broken_environment():
+        raise ConnectionError("DonkeySim did not load the track.")
+        yield
+
+    with pytest.raises(SystemExit) as error:
+        drive_app.run_drive(lambda frame: 0.25, log_dir=tmp_path / "logs",
+                            log_prefix="test_model", environment=broken_environment())
+    assert error.value.code == 1
+    assert "DonkeySim did not load the track." in capsys.readouterr().err
+
+
+def test_run_drive_skips_warmup_when_stop_is_already_set(tmp_path):
+    calls = []
+    status = drive_app.run_drive(lambda frame: calls.append(frame) or 0.25, log_dir=tmp_path / "logs",
+                                 log_prefix="test_model", stop_event=SimpleNamespace(is_set=lambda: True))
+    assert status == "Stopped"
+    assert calls == []
 
 
 def test_select_checkpoint_filters_by_notebook_and_accepts_external_path(tmp_path, monkeypatch, capsys):
