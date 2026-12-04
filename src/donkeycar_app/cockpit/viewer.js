@@ -90,7 +90,12 @@ for (const action of ["start","stop","change-road"]) {
         });
       }
       const result = await fetch("/" + action, {method: "POST", body});
-      if (!result.ok) throw Error(result.statusText);
+      if (!result.ok) {
+        const page = new DOMParser().parseFromString(await result.text(), "text/html");
+        const detail = [...page.querySelectorAll("p")].map(p => p.textContent.trim())
+          .find(text => text.startsWith("Message: "));
+        throw Error(detail ? detail.slice("Message: ".length).replace(/\.$/, "") : result.statusText);
+      }
     } catch (error) { el("status").textContent = error.message; }
   };
 }

@@ -267,9 +267,9 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
         if root is None:
             raise ValueError("Pass log_dir when driving outside the project repository.")
         log_dir = root / "runs/donkeycar/closed-loop"
-    steer_frame(np.zeros((120, 160, 3), dtype=np.uint8))
     if stop_event is not None and stop_event.is_set():
         return "Stopped"
+    steer_frame(np.zeros((120, 160, 3), dtype=np.uint8))
     log_dir = Path(log_dir)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:6]
     run_dir = log_dir / f"{log_prefix}-{run_id}"
@@ -278,20 +278,24 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
     print(f"Connecting to {host}:{port} for {track}.", flush=True)
     if environment is None:
         environment = simulator_environment(track, host, port, telemetry_timeout, stop_event)
-    with environment as env:
-        try:
-            with log_path.open("x", encoding="utf-8", newline="") as log:
-                assisted = track == DEFAULT_TRACK and lane_assist
-                mode = "Model + camera lane assistance" if assisted else "Model only"
-                control = f"throttle {throttle}" if target_speed is None else f"target speed {target_speed}"
-                print(f"{mode}, {control}. Ctrl+C to stop. Log: {log_path}", flush=True)
-                status = drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
-                               image_dir=run_dir, target_speed=target_speed, stop_event=stop_event, on_step=on_step)
-        except KeyboardInterrupt:
-            status = "Drive interrupted."
-        except (ConnectionError, TimeoutError) as error:
-            print(f"{error} Completed steps are saved in {log_path}.", file=sys.stderr)
-            raise SystemExit(1) from None
+    try:
+        with environment as env:
+            try:
+                with log_path.open("x", encoding="utf-8", newline="") as log:
+                    assisted = track == DEFAULT_TRACK and lane_assist
+                    mode = "Model + camera lane assistance" if assisted else "Model only"
+                    control = f"throttle {throttle}" if target_speed is None else f"target speed {target_speed}"
+                    print(f"{mode}, {control}. Ctrl+C to stop. Log: {log_path}", flush=True)
+                    status = drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
+                                   image_dir=run_dir, target_speed=target_speed, stop_event=stop_event, on_step=on_step)
+            except KeyboardInterrupt:
+                status = "Drive interrupted."
+    except (ConnectionError, TimeoutError) as error:
+        message = str(error)
+        if log_path.is_file():
+            message += f" Completed steps are saved in {log_path}."
+        print(message, file=sys.stderr)
+        raise SystemExit(1) from None
     print(status, flush=True)
     return status
 
