@@ -226,9 +226,10 @@ Open <http://127.0.0.1:8765>, select a 9728 or 2048 single-frame checkpoint, and
 **启动驾驶**. Stop the drive before selecting another model. Use the cockpit in place
 of the notebook driving cell. It connects to port 9091 on Generated Road with throttle 0.15.
 
-The cockpit requests 640 × 480 camera frames and forwards the simulator's encoded images
-directly to the browser. The page displays the received dimensions. Model inference uses
-a resized 160 × 120 RGB frame. Camera and inference readings update independently.
+The cockpit runs the same driving loop as the notebook. It uses the simulator's native
+160 × 120 RGB frames, stops after 2000 steps by default, and saves a CSV and PNG frames
+under `runs/donkeycar/closed-loop`. The page shows the saved input frame, the steering it
+produced, and the telemetry received after sending that command.
 
 For the native simulator view, run DonkeySim in windowed mode. Select
 **模拟器窗口** and choose the DonkeySim window in the browser

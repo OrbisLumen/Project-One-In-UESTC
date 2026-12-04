@@ -1,18 +1,14 @@
 """Local live cockpit for single-frame DonkeySim models."""
+from base64 import b64encode
 import json
 import logging
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Condition, Event, Lock, Thread
-from time import monotonic
 
-import numpy as np
-from PIL import Image
-from gym_donkeycar.envs.donkey_env import supply_defaults
-from gym_donkeycar.envs.donkey_sim import DonkeyUnitySimContoller
-
-from donkeycar_app.drive import configure_telemetry, close_simulator
+from donkeycar_app.drive import run_drive
 from donkeycar_app.steering_models import GlobalSteeringResNet, SpatialSteeringResNet
 from mydezero import cuda
 
@@ -48,7 +44,6 @@ class Cockpit:
             self.worker.start()
 
     def drive(self, checkpoint, model_class):
-        viewer = None
         status = "Stopped"
         try:
             model = model_class()
@@ -58,51 +53,19 @@ class Cockpit:
             if self.stop.is_set():
                 return
             self.publish(status="Connecting to DonkeySim on 9091")
-            conf = dict(host="127.0.0.1", port=9091, level="generated_road", log_level=logging.WARNING,
-                        cam_resolution=(480, 640, 3), cam_config=dict(img_w=640, img_h=480, img_enc="JPG"))
-            supply_defaults(conf)
-            viewer = DonkeyUnitySimContoller(conf)
-            configure_telemetry(viewer, 5)
-            original = viewer.handler.fns["telemetry"]
 
-            def receive(message):
-                original(message)
-                # Keep the simulator's encoded image, avoiding a second compression pass.
-                self.publish(image=message["image"])
+            def publish_step(image_path, metrics):
+                self.publish(status="Driving", image=image_path, metrics=metrics)
 
-            viewer.handler.fns["telemetry"] = receive
-            deadline = monotonic() + 30
-            while not viewer.handler.loaded:
-                if self.stop.wait(0.1):
-                    return
-                if monotonic() > deadline or viewer.client.aborted:
-                    raise ConnectionError("DonkeySim did not load the track.")
-            viewer.reset()
-            while not self.stop.is_set():
-                frame, _, done, info = viewer.observe()
-                if done:
-                    status = f"Drive ended (hit: {info['hit']}, CTE: {info['cte']:.2f})"
-                    break
-                pixels = Image.fromarray(frame).convert("RGB").resize((160, 120), Image.Resampling.BILINEAR)
-                start = monotonic()
-                steer = model.steer(np.asarray(pixels))
-                latency = (monotonic() - start) * 1000
-                if not -1 <= steer <= 1:
-                    raise ValueError("Invalid steering prediction")
-                if self.stop.is_set():
-                    break
-                viewer.take_action([steer, 0.15])
-                self.publish(status="Driving", metrics=dict(steering=steer, speed=info["speed"],
-                             cte=info["cte"], inference_ms=latency))
+            log_prefix = re.sub(r"[^A-Za-z0-9_-]", "_", f"{checkpoint.parent.name}-{checkpoint.stem}")
+            status = run_drive(model.steer, log_prefix=log_prefix, stop_event=self.stop, on_step=publish_step)
+        except SystemExit:
+            status = "DonkeySim telemetry stopped. See the server log."
         except Exception as error:
             status = str(error)
             logging.exception("Drive failed")
         finally:
-            try:
-                if viewer is not None:
-                    close_simulator(None, viewer)
-            finally:
-                self.publish(status=status, active=False)
+            self.publish(status=status, active=False)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -129,6 +92,8 @@ class Handler(SimpleHTTPRequestHandler):
                         payload = state.copy()
                         if previous and state.get("image") is previous.get("image"):
                             payload.pop("image", None)
+                        elif payload.get("image") is not None:
+                            payload["image"] = b64encode(payload["image"].read_bytes()).decode("ascii")
                         packet = "data: " + json.dumps(payload) + "\n\n"
                         previous = state
                     else:

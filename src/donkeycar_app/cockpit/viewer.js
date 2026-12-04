@@ -22,7 +22,7 @@ async function connect() {
     document.body.classList.toggle("driving", state.status === "Driving");
     if (state.status === "Loading checkpoint") resetTraces();
     if (state.status === "Driving") sample(state.metrics);
-    if (state.image) camera.src = "data:image/jpeg;base64," + state.image;
+    if (state.image) camera.src = "data:image/png;base64," + state.image;
     if (state.image === null) {
       camera.removeAttribute("src");
       el("resolution").textContent = "—";

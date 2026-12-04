@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from donkeycar_app import drive as drive_app
+from donkeycar_app import cockpit_server
 from donkeycar_app.drive import drive
 import json
 from pathlib import Path
@@ -53,6 +54,68 @@ def test_drive_uses_new_observation_until_episode_ends():
     np.testing.assert_allclose(actions, [[0.1, 0.15], [-0.2, 0.15]])
     log.seek(0)
     assert [row["terminated"] for row in csv.DictReader(log)] == ["False", "True"]
+
+
+def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypatch):
+    tmp_path = tmp_path_factory.mktemp("cockpit", numbered=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").touch()
+    (tmp_path / "src/donkeycar_app").mkdir(parents=True)
+    key = "resnet50_single_frame_spatial_9728-run/smoothed_x1.npz"
+    checkpoint = Path("models/donkeycar") / key
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.touch()
+    events = []
+    frame = np.full((120, 160, 3), 32, dtype=np.uint8)
+
+    class Model:
+        def load_weights(self, path):
+            assert path == checkpoint
+
+        def steer(self, pixels):
+            events.append("warmup" if not pixels.any() else "predict")
+            assert pixels.shape == (120, 160, 3)
+            return 0.25
+
+    monkeypatch.setitem(cockpit_server.FAMILIES, "spatial_9728", Model)
+    monkeypatch.setattr(cuda, "gpu_enable", False)
+    cockpit = cockpit_server.Cockpit()
+
+    def reset():
+        events.append("reset")
+        return frame, {}
+
+    def step(action):
+        events.append("step")
+        np.testing.assert_allclose(action, [0.25, 0.15])
+        cockpit.stop.set()
+        return frame, 0, False, False, dict(cte=0.4, speed=1, hit="none", lap_count=0)
+
+    def make_env(track, *, conf):
+        assert track == "donkey-generated-roads-v0"
+        assert conf == {"host": "127.0.0.1", "port": 9091}
+        events.append("connect")
+        handler = SimpleNamespace(fns={}, observe=lambda: None, blocking_send=lambda msg: events.append("brake"))
+        client = SimpleNamespace(aborted=False, do_process_msgs=True, th=SimpleNamespace(is_alive=lambda: True),
+                                 s=SimpleNamespace(shutdown=lambda how: None))
+        viewer = SimpleNamespace(handler=handler, client=client)
+        return SimpleNamespace(unwrapped=SimpleNamespace(viewer=viewer), reset=reset, step=step,
+                               close=lambda: events.append("close"))
+
+    monkeypatch.setattr(drive_app.gym, "make", make_env)
+    cockpit.start(key)
+    cockpit.worker.join(timeout=5)
+
+    assert not cockpit.worker.is_alive()
+    assert events == ["warmup", "connect", "reset", "predict", "step", "brake", "close"]
+    assert cockpit.state["status"] == "Stopped" and not cockpit.state["active"]
+    assert cockpit.state["metrics"]["steering"] == 0.25
+    image_path = cockpit.state["image"]
+    with Image.open(image_path) as saved:
+        np.testing.assert_array_equal(np.asarray(saved), frame)
+    with image_path.with_name(f"{image_path.parent.name}.csv").open(newline="") as log:
+        [row] = csv.DictReader(log)
+    assert row["image"] == image_path.name and float(row["cte"]) == 0.4
 
 
 @pytest.mark.parametrize("offset_px", [-18, 18, None])

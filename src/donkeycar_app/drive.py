@@ -8,10 +8,12 @@ from pathlib import Path
 import socket
 import sys
 from time import perf_counter, sleep
+from unittest.mock import patch
 from uuid import uuid4
 
 import gymnasium as gym
 import gym_donkeycar  # Registers the simulator environments.
+from gym_donkeycar.envs.donkey_sim import DonkeyUnitySimContoller
 import numpy as np
 from PIL import Image
 
@@ -104,6 +106,27 @@ def close_simulator(env, viewer):
                 env.close()
 
 
+def _make_drive_env(track, host, port, stop_event):
+    conf = {"host": host, "port": port}
+    if stop_event is None:
+        return gym.make(track, conf=conf)
+
+    def wait_for_track(viewer):
+        deadline = perf_counter() + 30
+        if stop_event.wait(0.1):
+            return
+        while not viewer.handler.loaded:
+            if perf_counter() >= deadline or not telemetry_connected(viewer.client):
+                close_simulator(None, viewer)
+                raise ConnectionError("DonkeySim did not load the track.")
+            if stop_event.wait(1):
+                return
+
+    # Gym waits for the scene inside its constructor, before it returns the viewer.
+    with patch.object(DonkeyUnitySimContoller, "wait_until_loaded", wait_for_track):
+        return gym.make(track, conf=conf)
+
+
 def lane_offset(frame):
     """Estimate the right lane's look-ahead center offset in a 160 x 120 Generated Road image."""
     offsets = []
@@ -142,17 +165,22 @@ class _SpeedController:
         return float(np.clip(proportional + self.cruise_throttle, 0, 1))
 
 
-def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_dir=None, *, target_speed=None):
+def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_dir=None, *,
+          target_speed=None, stop_event=None, on_step=None):
     """Run one episode and log the action and resulting telemetry for each step."""
     writer = csv.writer(log)
     writer.writerow(("step", "elapsed_s", "steering", "throttle", "inference_ms",
                      "cte", "speed", "hit", "lap_count", "terminated", "truncated",
                      "model_steering", "lane_offset_px", "target_speed", "image"))
     controller = _SpeedController(target_speed) if target_speed is not None else None
+    if stop_event is not None and stop_event.is_set():
+        return "Stopped"
     frame, info = env.reset()
     start = perf_counter()
     previous_update = start
     for step in range(1, max_steps + 1):
+        if stop_event is not None and stop_event.is_set():
+            return "Stopped"
         before = perf_counter()
         prediction = steer_frame(frame)
         latency = (perf_counter() - before) * 1000
@@ -167,15 +195,19 @@ def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_d
             previous_update = now
         action = np.array([steer, throttle], dtype=np.float32)
         image = Image.fromarray(frame).copy() if image_dir is not None else None
+        if stop_event is not None and stop_event.is_set():
+            return "Stopped"
         frame, _, terminated, truncated, info = env.step(action)
-        image_name = ""
+        image_path = None
         if image is not None:
-            image_name = f"frame-{step:06d}.png"
-            image.save(image_dir / image_name)
+            image_path = image_dir / f"frame-{step:06d}.png"
+            image.save(image_path)
         writer.writerow((step, round(perf_counter() - start, 4), steer, throttle, round(latency, 3),
                          info["cte"], info["speed"], info["hit"], info["lap_count"], terminated, truncated,
-                         prediction, offset, target_speed, image_name))
+                         prediction, offset, target_speed, image_path.name if image_path else ""))
         log.flush()
+        if on_step is not None:
+            on_step(image_path, dict(steering=steer, speed=info["speed"], cte=info["cte"], inference_ms=latency))
         if step == 1 or step % 50 == 0 or terminated or truncated:
             print(f"Step {step}  steer {steer:+.3f}  CTE {info['cte']:+.2f}  "
                   f"speed {info['speed']:.2f}  inference {latency:.1f} ms", flush=True)
@@ -186,8 +218,11 @@ def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_d
 
 def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
               throttle=None, target_speed=None, max_steps=2000, telemetry_timeout=DEFAULT_TELEMETRY_TIMEOUT,
-              log_dir=None, lane_assist=False, log_prefix=None):
-    """Drive one episode using a callable from RGB camera frame to steering."""
+              log_dir=None, lane_assist=False, log_prefix=None, stop_event=None, on_step=None):
+    """Drive one episode and return its final status.
+
+    on_step receives the saved input frame path and live metrics after each logged step.
+    """
     if target_speed is not None:
         if throttle is not None:
             raise ValueError("throttle and target_speed are mutually exclusive.")
@@ -211,13 +246,15 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
             raise ValueError("Pass log_dir when driving outside the project repository.")
         log_dir = root / "runs/donkeycar/closed-loop"
     steer_frame(np.zeros((120, 160, 3), dtype=np.uint8))
+    if stop_event is not None and stop_event.is_set():
+        return "Stopped"
     log_dir = Path(log_dir)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:6]
     run_dir = log_dir / f"{log_prefix}-{run_id}"
     run_dir.mkdir(parents=True)
     log_path = run_dir / f"{run_dir.name}.csv"
     print(f"Connecting to {host}:{port} for {track}.", flush=True)
-    env = gym.make(track, conf={"host": host, "port": port})
+    env = _make_drive_env(track, host, port, stop_event)
     viewer = env.unwrapped.viewer
     try:
         configure_telemetry(viewer, telemetry_timeout)
@@ -226,15 +263,17 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
             mode = "Model + camera lane assistance" if assisted else "Model only"
             control = f"throttle {throttle}" if target_speed is None else f"target speed {target_speed}"
             print(f"{mode}, {control}. Ctrl+C to stop. Log: {log_path}", flush=True)
-            print(drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
-                        image_dir=run_dir, target_speed=target_speed))
+            status = drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
+                           image_dir=run_dir, target_speed=target_speed, stop_event=stop_event, on_step=on_step)
     except KeyboardInterrupt:
-        print("Drive interrupted.")
+        status = "Drive interrupted."
     except (ConnectionError, TimeoutError) as error:
         print(f"{error} Completed steps are saved in {log_path}.", file=sys.stderr)
         raise SystemExit(1) from None
     finally:
         close_simulator(env, viewer)
+    print(status, flush=True)
+    return status
 
 
 if __name__ == "__main__":
