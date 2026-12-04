@@ -243,7 +243,7 @@ h1 {
   letter-spacing: .11em;
   text-shadow: 0 1px 8px #10241d;
 }
-#camera, #window-feed {
+#camera, #window-feed, #window-share {
   position: absolute;
   inset: 0;
   display: block;
@@ -252,8 +252,8 @@ h1 {
   object-fit: contain;
   background: #060a08;
 }
-#window-feed, #camera:not([src]), .shared .standby, #screen:has(#camera[src]) .standby { display: none; }
-.shared #window-feed { display: block; }
+#window-feed, #window-share, #camera:not([src]), .shared .standby, #screen:has(#camera[src]) .standby { display: none; }
+.shared #window-feed[src], .shared #window-share.active { display: block; }
 .shared #camera[src] {
   inset: auto 12px 12px auto;
   width: 22%;

@@ -1,5 +1,6 @@
 """Local live cockpit for single-frame DonkeySim models."""
 from base64 import b64encode
+from contextlib import closing
 import json
 import logging
 import re
@@ -10,10 +11,12 @@ from threading import Condition, Event, Lock, Thread
 
 from donkeycar_app.drive import run_drive
 from donkeycar_app.steering_models import GlobalSteeringResNet, SpatialSteeringResNet
+from donkeycar_app.window_stream import LOCAL_CAPTURE, capture_frames, find_donkeysim_window
 from mydezero import cuda
 
 SITE = Path(__file__).with_name("cockpit")
 FAMILIES = {"spatial_9728": SpatialSteeringResNet, "global_2048": GlobalSteeringResNet}
+LOCAL_HOSTS = {"127.0.0.1:8765", "localhost:8765"}
 
 
 class Cockpit:
@@ -69,6 +72,10 @@ class Cockpit:
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         cockpit = self.server.cockpit
         if self.path == "/models":
@@ -77,10 +84,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/window-view":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"localCapture": LOCAL_CAPTURE}).encode())
+        elif self.path == "/window-stream":
+            self.stream_window()
         elif self.path == "/live":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             previous = None
             try:
@@ -105,9 +118,37 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             super().do_GET()
 
+    def stream_window(self):
+        if self.headers.get("Host") not in LOCAL_HOSTS or self.headers.get("Sec-Fetch-Site") != "same-origin":
+            return self.send_error(403)
+        if not LOCAL_CAPTURE:
+            return self.send_error(501)
+        self.connection.settimeout(5)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            hwnd = find_donkeysim_window()
+            if hwnd is None:
+                message = "请先打开 DonkeySim，并保持窗口未最小化。"
+            else:
+                try:
+                    with closing(capture_frames(hwnd)) as frames:
+                        for jpeg in frames:
+                            self.wfile.write(b"data: " + b64encode(jpeg) + b"\n\n")
+                    message = "DonkeySim 窗口已关闭。"
+                except TimeoutError:
+                    message = "窗口没有新画面。请恢复 DonkeySim 窗口后重试。"
+                except (ImportError, RuntimeError):
+                    logging.exception("DonkeySim window capture failed")
+                    message = "无法捕获 DonkeySim 窗口。请查看本地服务日志。"
+            self.wfile.write(f"event: capture-error\ndata: {message}\n\n".encode())
+        except OSError:
+            return
+
     def do_POST(self):
         host = self.headers.get("Host")
-        if host not in {"127.0.0.1:8765", "localhost:8765"} or self.headers.get("Origin") != f"http://{host}":
+        if host not in LOCAL_HOSTS or self.headers.get("Origin") != f"http://{host}":
             return self.send_error(403)
         cockpit = self.server.cockpit
         if self.path == "/start":

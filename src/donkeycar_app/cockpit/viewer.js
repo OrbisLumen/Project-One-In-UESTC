@@ -1,7 +1,17 @@
 import { resetTraces, sample } from "./traces.js";
 const el = id => document.getElementById(id);
 const model = el("model"), camera = el("camera");
-camera.onload = () => { el("resolution").textContent = camera.naturalWidth + " × " + camera.naturalHeight; };
+const screen = el("screen"), share = el("share");
+const windowFeed = el("window-feed"), video = el("window-share");
+let localCapture, windowEvents, driveActive;
+
+function updateCameraLabel() {
+  if (screen.classList.contains("shared")) return;
+  el("feed-state").textContent = !driveActive && camera.hasAttribute("src") ? "车载相机 · 定格" : "车载相机";
+  el("resolution").textContent = camera.hasAttribute("src") && camera.naturalWidth
+    ? `${camera.naturalWidth} × ${camera.naturalHeight}` : "—";
+}
+camera.onload = updateCameraLabel;
 
 const statusLabels = {
   Ready: "待命", Driving: "驾驶中", Stopped: "已停止",
@@ -9,7 +19,12 @@ const statusLabels = {
 };
 
 async function connect() {
-  const models = await (await fetch("/models")).json();
+  const [models, view] = await Promise.all([
+    fetch("/models").then(response => response.json()),
+    fetch("/window-view").then(response => response.json())
+  ]);
+  localCapture = view.localCapture;
+  share.disabled = false;
   for (const key of models) {
     const [run, weights] = key.replace("resnet50_single_frame_", "").split("/");
     const [family, ...stamp] = run.split("-");
@@ -25,13 +40,13 @@ async function connect() {
     if (state.image) camera.src = "data:image/png;base64," + state.image;
     if (state.image === null) {
       camera.removeAttribute("src");
-      el("resolution").textContent = "—";
     }
+    driveActive = state.active;
+    updateCameraLabel();
     if (state.active) model.value = state.model;
     model.disabled = state.active || !models.length;
     const status = models.length ? (statusLabels[state.status] ?? state.status) : "未找到单帧模型权重";
     if (el("status").textContent !== status) el("status").textContent = status;
-    el("feed-state").textContent = !state.active && camera.hasAttribute("src") ? "车载相机 · 定格" : "车载相机";
     el("start").disabled = state.active || !models.length;
     el("stop").disabled = !state.active;
     for (const key of ["speed","cte","steering","inference_ms"]) {
@@ -55,18 +70,51 @@ for (const action of ["start","stop"]) {
     } catch (error) { el("status").textContent = error.message; }
   };
 }
-connect().catch(error => { el("status").textContent = error.message; });
-
-const video = el("window-feed");
 function endWindowView() {
+  windowEvents?.close();
+  windowEvents = null;
+  windowFeed.removeAttribute("src");
   video.srcObject?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
-  el("screen").classList.remove("shared");
-  el("share").textContent = "模拟器窗口";
+  video.classList.remove("active");
+  screen.classList.remove("shared");
+  share.textContent = "模拟器窗口";
+  updateCameraLabel();
 }
-el("share").onclick = async () => {
+
+function showWindowView(width, height) {
+  if (!screen.classList.contains("shared")) {
+    screen.classList.add("shared");
+    el("feed-state").textContent = "模拟器窗口";
+    el("view-status").textContent = "";
+  }
+  const size = `${width} × ${height}`;
+  if (el("resolution").textContent !== size) el("resolution").textContent = size;
+}
+windowFeed.onload = () => {
+  if (windowEvents) showWindowView(windowFeed.naturalWidth, windowFeed.naturalHeight);
+};
+
+share.onclick = async () => {
   el("view-status").textContent = "";
-  if (video.srcObject) return endWindowView();
+  if (windowEvents || video.srcObject) return endWindowView();
+  if (localCapture) {
+    const events = new EventSource("/window-stream");
+    windowEvents = events;
+    share.textContent = "返回车载相机";
+    el("view-status").textContent = "正在连接模拟器窗口…";
+    events.onmessage = ({data}) => {
+      if (windowEvents === events) windowFeed.src = "data:image/jpeg;base64," + data;
+    };
+    const fail = message => {
+      if (windowEvents !== events) return;
+      endWindowView();
+      el("view-status").textContent = message;
+    };
+    events.addEventListener("capture-error", ({data}) => fail(data));
+    events.onerror = () => fail("模拟器窗口串流已断开，请重试。");
+    return;
+  }
   if (!navigator.mediaDevices?.getDisplayMedia) {
     el("view-status").textContent = "请在 Edge 或 Chrome 中打开驾驶舱，再选择 DonkeySim 窗口。";
     return;
@@ -78,8 +126,9 @@ el("share").onclick = async () => {
     video.srcObject = stream;
     stream.getVideoTracks()[0].onended = endWindowView;
     await video.play();
-    el("screen").classList.add("shared");
-    el("share").textContent = "返回车载相机";
+    video.classList.add("active");
+    showWindowView(video.videoWidth, video.videoHeight);
+    share.textContent = "返回车载相机";
   } catch (error) {
     endWindowView();
     el("view-status").textContent = error.name === "NotAllowedError"
@@ -96,3 +145,4 @@ el("full").onclick = async () => {
 document.addEventListener("fullscreenchange", () => {
   el("full").textContent = document.fullscreenElement ? "退出全屏" : "全屏 ↗";
 });
+connect().catch(error => { el("status").textContent = error.message; });

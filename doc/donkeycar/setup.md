@@ -231,12 +231,16 @@ The cockpit runs the same driving loop as the notebook. It uses the simulator's 
 under `runs/donkeycar/closed-loop`. The page shows the saved input frame, the steering it
 produced, and the telemetry received after sending that command.
 
-For the native simulator view, run DonkeySim in windowed mode. Select
-**模拟器窗口** and choose the DonkeySim window in the browser
-picker. The window appears beside telemetry with the car camera inset.
-Select **全屏** for presentation mode, or **返回车载相机** to stop
-window sharing. If the embedded browser blocks capture, open the same local
-URL in Edge or Chrome. The window capture stays in the local browser.
+On Windows x64, install the capture dependencies from `requirements.txt` and
+keep the DonkeySim window restored. Select **模拟器窗口** to stream that window
+from the local cockpit server without a browser picker. It streams JPEGs at
+the captured window size, targeting up to 30 FPS. Inference continues to use
+the native car camera. The UI shows it as an inset while the window is live.
+
+On macOS, select **模拟器窗口** and choose the DonkeySim window in the browser
+picker. If the embedded browser blocks capture, open the local cockpit URL in
+Edge or Chrome. Select **全屏** for presentation mode or **返回车载相机** to stop
+viewing the simulator window.
 
 The oscilloscope shows the last 20 seconds of received steering and CTE readings.
 Steering uses a fixed ±1 scale. CTE scales to the visible samples. Starting a

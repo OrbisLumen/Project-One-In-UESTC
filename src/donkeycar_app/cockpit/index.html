@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>第零观察室 · MyDeZero 驾驶终端</title>
-  <link rel="stylesheet" href="cockpit.css">
+  <link rel="stylesheet" href="cockpit.css?v=window-stream">
 </head>
 <body>
   <main id="stage">
@@ -37,7 +37,8 @@
             </div>
             <i class="registration" aria-hidden="true"></i>
           </div>
-          <video id="window-feed" autoplay muted playsinline></video>
+          <img id="window-feed" alt="DonkeySim 窗口实况">
+          <video id="window-share" autoplay muted playsinline></video>
           <img id="camera" alt="实时车载相机">
           <div class="power-on" aria-hidden="true">
             <small>WORLD LINE</small>
@@ -47,7 +48,7 @@
         <div class="monitor-strip">
           <div class="feed-label"><span id="feed-state">车载相机</span><b id="resolution">—</b></div>
           <div class="view-controls">
-            <button type="button" id="share">模拟器窗口</button>
+            <button type="button" id="share" disabled>模拟器窗口</button>
             <button type="button" id="full">全屏 ↗</button>
           </div>
         </div>
@@ -94,6 +95,6 @@
     </section>
   </main>
   <script type="module" src="instruments.js"></script>
-  <script type="module" src="viewer.js"></script>
+  <script type="module" src="viewer.js?v=window-stream"></script>
 </body>
 </html>
