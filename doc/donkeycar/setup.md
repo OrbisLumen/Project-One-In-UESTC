@@ -172,6 +172,10 @@ down. The CSV records the requested target, applied throttle and measured speed.
 Closed-loop CSV names include the notebook name, steering multiplier, recipe and run ID.
 Each run directory is named after the CSV stem and contains the CSV and one PNG per completed step.
 The CSV column `image` names the RGB frame used to predict that step's steering.
+
+If a simulator connection or timeout error occurs, the drive prints the reason
+and exits with status 1. It reports the CSV path only if the file was created.
+
 Choose `best.npz` to drive the validation winner. Both notebooks read its recipe from the matching
 training run’s `metrics.json`. For a copied standalone `best.npz` or renamed checkpoints, pass the original recipe to `load_steering_model(..., recipe="...")`. Pass
 `log_dir` to choose another location or to drive from outside the repository. Adjust `throttle`, `max_steps`, or
