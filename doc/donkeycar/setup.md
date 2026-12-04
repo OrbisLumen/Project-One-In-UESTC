@@ -226,6 +226,14 @@ Open <http://127.0.0.1:8765>, select a 9728 or 2048 single-frame checkpoint, and
 **启动驾驶**. Stop the drive before selecting another model. Use the cockpit in place
 of the notebook driving cell. It connects to port 9091 on Generated Road with throttle 0.15.
 
+While stopped, select **换地图** to rebuild Generated Road with a random seed outside
+the [training, validation, and test splits](../../examples/donkeycar/road-seed-splits.json).
+The page shows the seed after the simulator loads the new layout. The next drive
+verifies that layout before resetting the car. The cockpit keeps the simulator
+connection across stops so the same connection can regenerate the road again.
+If an earlier simulator client left road generation unavailable, restart
+DonkeySim before changing the road.
+
 The cockpit runs the same driving loop as the notebook. It uses the simulator's native
 160 × 120 RGB frames, stops after 2000 steps by default, and saves a CSV and PNG frames
 under `runs/donkeycar/closed-loop`. The page shows the saved input frame, the steering it

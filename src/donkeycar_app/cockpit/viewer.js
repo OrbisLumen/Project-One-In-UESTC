@@ -15,6 +15,7 @@ camera.onload = updateCameraLabel;
 
 const statusLabels = {
   Ready: "待命", Driving: "驾驶中", Stopped: "已停止",
+  "Switching road": "正在换地图", "Road ready": "地图已切换",
   "Loading checkpoint": "载入模型中", "Connecting to DonkeySim on 9091": "正在连接模拟器"
 };
 
@@ -34,8 +35,10 @@ async function connect() {
   const events = new EventSource("/live");
   events.onmessage = ({data}) => {
     const state = JSON.parse(data);
+    const busy = state.active || state.switching_road;
+    const canChangeRoad = typeof state.switching_road === "boolean";
     document.body.classList.toggle("driving", state.status === "Driving");
-    if (state.status === "Loading checkpoint") resetTraces();
+    if (state.status === "Loading checkpoint" || state.switching_road) resetTraces();
     if (state.status === "Driving") sample(state.metrics);
     if (state.image) camera.src = "data:image/png;base64," + state.image;
     if (state.image === null) {
@@ -44,11 +47,16 @@ async function connect() {
     driveActive = state.active;
     updateCameraLabel();
     if (state.active) model.value = state.model;
-    model.disabled = state.active || !models.length;
-    const status = models.length ? (statusLabels[state.status] ?? state.status) : "未找到单帧模型权重";
+    model.disabled = busy || !models.length;
+    let status = state.status === "Ready" && !models.length
+      ? "未找到单帧模型权重" : (statusLabels[state.status] ?? state.status);
+    if (!canChangeRoad && !state.active) status = "请重启驾驶舱服务以启用换地图";
     if (el("status").textContent !== status) el("status").textContent = status;
-    el("start").disabled = state.active || !models.length;
+    el("start").disabled = busy || !models.length;
     el("stop").disabled = !state.active;
+    el("change-road").disabled = busy || !canChangeRoad;
+    const seed = state.road_seed == null ? "" : ` · 种子 ${state.road_seed}`;
+    if (el("road-seed").textContent !== seed) el("road-seed").textContent = seed;
     for (const key of ["speed","cte","steering","inference_ms"]) {
       el(key).textContent = state.metrics?.[key]?.toFixed(2) ?? "—";
     }
@@ -59,13 +67,16 @@ async function connect() {
   events.onerror = () => {
     document.body.classList.remove("driving");
     el("status").textContent = "连接中断，正在重连…";
-    el("start").disabled = el("stop").disabled = true;
+    el("start").disabled = el("stop").disabled = el("change-road").disabled = true;
   };
 }
-for (const action of ["start","stop"]) {
+for (const action of ["start","stop","change-road"]) {
   el(action).onclick = async () => {
     try {
-      const result = await fetch("/" + action, {method:"POST", body:JSON.stringify(model.value)});
+      const result = await fetch("/" + action, {
+        method: "POST",
+        body: action === "start" ? JSON.stringify(model.value) : undefined
+      });
       if (!result.ok) throw Error(result.statusText);
     } catch (error) { el("status").textContent = error.message; }
   };

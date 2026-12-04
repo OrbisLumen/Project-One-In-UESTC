@@ -2,6 +2,7 @@
 
 import re
 import csv
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from math import isfinite
 from pathlib import Path
@@ -82,6 +83,15 @@ def configure_telemetry(viewer, timeout):
     handler.observe = observe_with_timeout
 
 
+def brake_simulator(viewer):
+    try:
+        viewer.handler.blocking_send({
+            "msg_type": "control", "steering": "0", "throttle": "0", "brake": "1"
+        })
+    except OSError:
+        pass  # The peer may have closed after the connection check.
+
+
 def close_simulator(env, viewer):
     """Attempt a final brake and wake the receiver before closing the environment."""
     client = viewer.client
@@ -89,11 +99,7 @@ def close_simulator(env, viewer):
     client.do_process_msgs = False
     try:
         if connected:
-            viewer.handler.blocking_send({
-                "msg_type": "control", "steering": "0", "throttle": "0", "brake": "1"
-            })
-    except OSError:
-        pass  # The peer may have closed after the connection check.
+            brake_simulator(viewer)
     finally:
         try:
             client.s.shutdown(socket.SHUT_RDWR)
@@ -125,6 +131,19 @@ def _make_drive_env(track, host, port, stop_event):
     # Gym waits for the scene inside its constructor, before it returns the viewer.
     with patch.object(DonkeyUnitySimContoller, "wait_until_loaded", wait_for_track):
         return gym.make(track, conf=conf)
+
+
+@contextmanager
+def simulator_environment(track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
+                          telemetry_timeout=DEFAULT_TELEMETRY_TIMEOUT, stop_event=None):
+    """Open and close the Gymnasium connection used by the driving loop."""
+    env = _make_drive_env(track, host, port, stop_event)
+    viewer = env.unwrapped.viewer
+    try:
+        configure_telemetry(viewer, telemetry_timeout)
+        yield env
+    finally:
+        close_simulator(env, viewer)
 
 
 def lane_offset(frame):
@@ -218,10 +237,12 @@ def drive(env, steer_frame, throttle, max_steps, log, lane_assist=False, image_d
 
 def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
               throttle=None, target_speed=None, max_steps=2000, telemetry_timeout=DEFAULT_TELEMETRY_TIMEOUT,
-              log_dir=None, lane_assist=False, log_prefix=None, stop_event=None, on_step=None):
+              log_dir=None, lane_assist=False, log_prefix=None, stop_event=None, on_step=None,
+              environment=None):
     """Drive one episode and return its final status.
 
     on_step receives the saved input frame path and live metrics after each logged step.
+    environment can supply a context manager for an existing simulator connection.
     """
     if target_speed is not None:
         if throttle is not None:
@@ -254,24 +275,22 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
     run_dir.mkdir(parents=True)
     log_path = run_dir / f"{run_dir.name}.csv"
     print(f"Connecting to {host}:{port} for {track}.", flush=True)
-    env = _make_drive_env(track, host, port, stop_event)
-    viewer = env.unwrapped.viewer
-    try:
-        configure_telemetry(viewer, telemetry_timeout)
-        with log_path.open("x", encoding="utf-8", newline="") as log:
-            assisted = track == DEFAULT_TRACK and lane_assist
-            mode = "Model + camera lane assistance" if assisted else "Model only"
-            control = f"throttle {throttle}" if target_speed is None else f"target speed {target_speed}"
-            print(f"{mode}, {control}. Ctrl+C to stop. Log: {log_path}", flush=True)
-            status = drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
-                           image_dir=run_dir, target_speed=target_speed, stop_event=stop_event, on_step=on_step)
-    except KeyboardInterrupt:
-        status = "Drive interrupted."
-    except (ConnectionError, TimeoutError) as error:
-        print(f"{error} Completed steps are saved in {log_path}.", file=sys.stderr)
-        raise SystemExit(1) from None
-    finally:
-        close_simulator(env, viewer)
+    if environment is None:
+        environment = simulator_environment(track, host, port, telemetry_timeout, stop_event)
+    with environment as env:
+        try:
+            with log_path.open("x", encoding="utf-8", newline="") as log:
+                assisted = track == DEFAULT_TRACK and lane_assist
+                mode = "Model + camera lane assistance" if assisted else "Model only"
+                control = f"throttle {throttle}" if target_speed is None else f"target speed {target_speed}"
+                print(f"{mode}, {control}. Ctrl+C to stop. Log: {log_path}", flush=True)
+                status = drive(env, steer_frame, throttle, max_steps, log, lane_assist=assisted,
+                               image_dir=run_dir, target_speed=target_speed, stop_event=stop_event, on_step=on_step)
+        except KeyboardInterrupt:
+            status = "Drive interrupted."
+        except (ConnectionError, TimeoutError) as error:
+            print(f"{error} Completed steps are saved in {log_path}.", file=sys.stderr)
+            raise SystemExit(1) from None
     print(status, flush=True)
     return status
 

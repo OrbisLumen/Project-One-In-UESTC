@@ -1,6 +1,7 @@
 import csv
 import io
 import socket
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import numpy as np
@@ -95,7 +96,8 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
         assert track == "donkey-generated-roads-v0"
         assert conf == {"host": "127.0.0.1", "port": 9091}
         events.append("connect")
-        handler = SimpleNamespace(fns={}, observe=lambda: None, blocking_send=lambda msg: events.append("brake"))
+        handler = SimpleNamespace(loaded=True, fns={}, observe=lambda: None,
+                                  blocking_send=lambda msg: events.append("brake"))
         client = SimpleNamespace(aborted=False, do_process_msgs=True, th=SimpleNamespace(is_alive=lambda: True),
                                  s=SimpleNamespace(shutdown=lambda how: None))
         viewer = SimpleNamespace(handler=handler, client=client)
@@ -107,7 +109,7 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
     cockpit.worker.join(timeout=5)
 
     assert not cockpit.worker.is_alive()
-    assert events == ["warmup", "connect", "reset", "predict", "step", "brake", "close"]
+    assert events == ["warmup", "connect", "reset", "predict", "step", "brake"]
     assert cockpit.state["status"] == "Stopped" and not cockpit.state["active"]
     assert cockpit.state["metrics"]["steering"] == 0.25
     image_path = cockpit.state["image"]
@@ -116,6 +118,40 @@ def test_cockpit_shares_drive_warmup_actions_and_logs(tmp_path_factory, monkeypa
     with image_path.with_name(f"{image_path.parent.name}.csv").open(newline="") as log:
         [row] = csv.DictReader(log)
     assert row["image"] == image_path.name and float(row["cte"]) == 0.4
+    with cockpit.simulator_session():
+        assert events.count("connect") == 1
+    cockpit.disconnect_simulator()
+    assert events[-1] == "close"
+
+
+def test_cockpit_changes_to_random_road_outside_the_experiment_splits(monkeypatch):
+    cockpit = cockpit_server.Cockpit()
+    seeds = iter([3114514, 8594374, 67676767, 1234, 1234, 5678])
+    handler = SimpleNamespace(layout=[0])
+
+    @contextmanager
+    def simulator_session():
+        yield SimpleNamespace(unwrapped=SimpleNamespace(viewer=SimpleNamespace(handler=handler)))
+
+    def rebuild_layout(sim_handler, seed):
+        sim_handler.layout = [seed]
+        return sim_handler.layout
+
+    monkeypatch.setattr(cockpit_server, "randrange", lambda _stop: next(seeds))
+    monkeypatch.setattr(cockpit, "simulator_session", simulator_session)
+    monkeypatch.setattr(cockpit_server, "sample_layout", lambda sim_handler: sim_handler.layout)
+    monkeypatch.setattr(cockpit_server, "rebuild_layout", rebuild_layout)
+
+    for expected in (1234, 5678):
+        cockpit.change_road()
+        cockpit.worker.join(timeout=5)
+        assert cockpit.state["status"] == "Road ready"
+        assert not cockpit.state["switching_road"] and cockpit.state["road_seed"] == expected
+        assert handler.layout == [expected]
+
+    handler.layout = [0]
+    cockpit.prepare_road(handler)
+    assert handler.layout == [5678]
 
 
 @pytest.mark.parametrize("offset_px", [-18, 18, None])
