@@ -218,3 +218,48 @@ this checks the protocol and frame shape, not visual rendering quality.
 
 For each experiment, record the code commit, dependency versions, simulator version,
 track, random seed, evaluation metrics, and inference time.
+
+### Live cockpit
+
+Start DonkeySim and run `python -m donkeycar_app.cockpit_server` from the repository root.
+Open <http://127.0.0.1:8765>, select a 9728 or 2048 single-frame checkpoint, and click
+**启动驾驶**. Stop the drive before selecting another model. Use the cockpit in place
+of the notebook driving cell. It connects to port 9091 on Generated Road with throttle 0.15.
+
+Set **最长步数** to a positive integer, or use the default of 2000. Enter a seed in
+**道路种子** to drive a specific layout. A blank field picks a new random seed at
+each start. Random choices exclude the current seed and the
+[training, validation, and test splits](../../examples/donkeycar/road-seed-splits.json).
+While stopped, select **换地图** to generate a random layout and fill in its seed.
+The cockpit keeps the simulator connection across stops so it can regenerate the
+road again and verifies the selected layout before resetting the car.
+If an earlier simulator client left road generation unavailable, restart
+DonkeySim before changing the road.
+
+The cockpit runs the same driving loop as the notebook. It uses the simulator's native
+160 × 120 RGB frames, stops after 2000 steps by default, and saves a CSV and PNG frames
+under `runs/donkeycar/closed-loop`. The page shows the saved input frame, the steering it
+produced, and the telemetry received after sending that command.
+
+On Windows x64, install the capture dependencies from `requirements.txt` and
+keep the DonkeySim window restored. Select **模拟器窗口** to stream that window
+from the local cockpit server without a browser picker. It streams JPEGs at
+the captured window size, targeting up to 30 FPS. Inference continues to use
+the native car camera. The UI shows it as an inset while the window is live.
+
+On macOS, select **模拟器窗口** and choose the DonkeySim window in the browser
+picker. If the embedded browser blocks capture, open the local cockpit URL in
+Edge or Chrome. Select **全屏** for presentation mode or **返回车载相机** to stop
+viewing the simulator window.
+
+The oscilloscope shows the last 20 seconds of received steering and CTE readings.
+Steering uses a fixed ±1 scale. CTE scales to the visible samples. Starting a
+new drive clears the plots. Stopping holds the last trace for inspection.
+
+The monitor briefly shows the [world-line number](https://steinsgate.jp/octet/story.html)
+on startup and skips the animation when reduced motion is enabled. A static
+Lorenz attractor serves as the standby test card. The needle follows model
+steering from −1 to +1. The six tubes above the monitor show local time.
+Their layered digits are adapted from
+[MMM-Nixie](https://github.com/TTigges/MMM-Nixie/tree/7890b7d3676b65793bc6bdae56ef0d9d6293bf4f)
+under its [MIT license](../../src/donkeycar_app/cockpit/MMM-Nixie-LICENSE.txt).

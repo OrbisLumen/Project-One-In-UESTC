@@ -6,5 +6,8 @@ gymnasium==1.0.0
 pytest==8.3.5
 jupyter==1.1.1
 ipykernel==6.29.5
+windows-capture==2.0.1; sys_platform == "win32" and platform_machine == "AMD64"
+# Keep the window capture encoder compatible with the project's NumPy 1.x pin.
+opencv-python==4.11.0.86; sys_platform == "win32" and platform_machine == "AMD64"
 -e .
 -e ./tools/gym-donkeycar

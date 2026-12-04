@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 import shutil
 import socket
 import subprocess
@@ -64,26 +64,30 @@ def sample_layout(handler):
     points = []
     for index in NODE_INDICES:
         handler.blocking_send({"msg_type": "node_position", "index": str(index)})
-        reply = replies.get(timeout=5)
+        try:
+            reply = replies.get(timeout=5)
+        except Empty:
+            raise TimeoutError(f"DonkeySim did not return road node {index}.") from None
         if int(reply["index"]) != index:
             raise RuntimeError("Unexpected road node reply")
         points.append([index, *[round(float(reply[k]), 3) for k in ("pos_x", "pos_y", "pos_z")]])
     return points
 
 
-def select_layout(handler, seed, style, turn):
-    def rebuild(value):
-        handler.blocking_send(dict(msg_type="regen_road", road_style=str(style),
-                                   rand_seed=str(value), turn_increment=str(turn)))
-        time.sleep(1)
-        points = sample_layout(handler)
-        digest = hashlib.sha256(json.dumps(points).encode()).hexdigest()[:12]
-        print(f"Road seed {value}, node signature {digest}", flush=True)
-        return points
+def rebuild_layout(handler, seed, style=0, turn=0):
+    handler.blocking_send(dict(msg_type="regen_road", road_style=str(style),
+                               rand_seed=str(seed), turn_increment=str(turn)))
+    time.sleep(1)
+    points = sample_layout(handler)
+    digest = hashlib.sha256(json.dumps(points).encode()).hexdigest()[:12]
+    print(f"Road seed {seed}, node signature {digest}", flush=True)
+    return points
 
-    first = rebuild(seed)
-    other = rebuild(seed ^ 1)
-    final = rebuild(seed)
+
+def select_layout(handler, seed, style, turn):
+    first = rebuild_layout(handler, seed, style, turn)
+    other = rebuild_layout(handler, seed ^ 1, style, turn)
+    final = rebuild_layout(handler, seed, style, turn)
     if first != final:
         raise LayoutMismatch(f"Seed {seed} produced different nodes on repeat.")
     if first == other:

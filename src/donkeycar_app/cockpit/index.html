@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>第零观察室 · MyDeZero 驾驶终端</title>
+  <link rel="stylesheet" href="cockpit.css?v=drive-options">
+</head>
+<body>
+  <main id="stage">
+    <header class="masthead">
+      <div class="nameplate">
+        <div class="lab-seal" aria-hidden="true"><b>Ø</b></div>
+        <div>
+          <p class="wordmark">MyDeZero <span>/</span> Observation Lab</p>
+          <h1>第零观察室</h1>
+        </div>
+      </div>
+      <div class="clock-instrument">
+        <div class="clock-label">本地时钟<small>LOCAL TIME</small></div>
+        <time id="lab-clock">--:--:--</time>
+      </div>
+    </header>
+
+    <div class="workbench">
+      <section class="panel vision" aria-labelledby="vision-title">
+        <header class="panel-head">
+          <h2 id="vision-title">实况监视</h2>
+          <small>DonkeySim <span>/</span> Generated Road<span id="road-seed"></span></small>
+        </header>
+        <figure id="screen">
+          <div class="standby">
+            <canvas id="test-card" width="660" height="400" aria-hidden="true"></canvas>
+            <div class="standby-caption">
+              <small>VIDEO STANDBY</small>
+              <strong>等待相机信号</strong>
+            </div>
+            <i class="registration" aria-hidden="true"></i>
+          </div>
+          <img id="window-feed" alt="DonkeySim 窗口实况">
+          <video id="window-share" autoplay muted playsinline></video>
+          <img id="camera" alt="实时车载相机">
+          <div class="power-on" aria-hidden="true">
+            <small>WORLD LINE</small>
+            <b>1.048596</b>
+          </div>
+        </figure>
+        <div class="monitor-strip">
+          <div class="feed-label"><span id="feed-state">车载相机</span><b id="resolution">—</b></div>
+          <div class="view-controls">
+            <button type="button" id="share" disabled>模拟器窗口</button>
+            <button type="button" id="full">全屏 ↗</button>
+          </div>
+        </div>
+        <p id="view-status" role="status"></p>
+      </section>
+
+      <aside class="panel control" aria-labelledby="control-title">
+        <header class="panel-head">
+          <h2 id="control-title">驾驶控制</h2>
+          <div class="indicator"><i aria-hidden="true"></i><span id="status" role="status">连接中…</span></div>
+        </header>
+        <div class="drive-controls">
+          <label for="model">模型权重</label>
+          <select id="model" disabled></select>
+          <div class="drive-options">
+            <div>
+              <label for="max-steps">最长步数</label>
+              <input id="max-steps" type="number" min="1" max="9007199254740991" step="1" value="2000"
+                     inputmode="numeric" disabled>
+            </div>
+            <div>
+              <label for="seed-input">道路种子</label>
+              <input id="seed-input" type="number" min="0" max="2147483647" step="1" placeholder="留空随机"
+                     inputmode="numeric" disabled>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" id="start" disabled>启动驾驶</button>
+            <button type="button" id="stop" disabled>停止</button>
+            <button type="button" id="change-road" disabled>换地图</button>
+          </div>
+        </div>
+        <div class="steering-instrument">
+          <div class="dial-heading"><span>模型转向</span><output id="steering">—</output></div>
+          <div class="dial-face" aria-hidden="true">
+            <canvas id="dial-scale" width="640" height="240"></canvas>
+            <i id="needle" hidden></i>
+          </div>
+        </div>
+        <dl class="readings">
+          <div><dt>车速</dt><dd id="speed">—</dd></div>
+          <div><dt>横向偏差</dt><dd id="cte">—</dd></div>
+          <div><dt>推理 · ms</dt><dd id="inference_ms">—</dd></div>
+        </dl>
+      </aside>
+    </div>
+
+    <section class="panel scope" aria-labelledby="scope-title">
+      <header class="panel-head">
+        <h2 id="scope-title">遥测示波器</h2>
+        <small>最近 20 秒 · 接收时间</small>
+      </header>
+      <div class="plots">
+        <div><h3>转向 <small>STEERING</small></h3><canvas id="steer-plot" aria-label="最近二十秒的模型转向"></canvas></div>
+        <div><h3>横向偏差 <small>CTE</small></h3><canvas id="cte-plot" aria-label="最近二十秒的横向偏差"></canvas></div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="instruments.js"></script>
+  <script type="module" src="viewer.js?v=drive-options"></script>
+</body>
+</html>
