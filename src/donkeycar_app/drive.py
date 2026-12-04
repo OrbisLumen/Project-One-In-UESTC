@@ -291,7 +291,10 @@ def run_drive(steer_frame, *, track=DEFAULT_TRACK, host="127.0.0.1", port=9091,
             except KeyboardInterrupt:
                 status = "Drive interrupted."
     except (ConnectionError, TimeoutError) as error:
-        print(f"{error} Completed steps are saved in {log_path}.", file=sys.stderr)
+        message = str(error)
+        if log_path.is_file():
+            message += f" Completed steps are saved in {log_path}."
+        print(message, file=sys.stderr)
         raise SystemExit(1) from None
     print(status, flush=True)
     return status
