@@ -297,7 +297,7 @@ def test_cli_exits_cleanly_when_simulator_setup_fails(tmp_path, capsys):
         drive_app.run_drive(lambda frame: 0.25, log_dir=tmp_path / "logs",
                             log_prefix="test_model", environment=broken_environment())
     assert error.value.code == 1
-    assert "DonkeySim did not load the track." in capsys.readouterr().err
+    assert capsys.readouterr().err == "DonkeySim did not load the track.\n"
 
 
 def test_run_drive_skips_warmup_when_stop_is_already_set(tmp_path):
