@@ -30,7 +30,10 @@ class Cockpit:
                        for family, cls in FAMILIES.items()
                        for p in sorted(root.glob(f"resnet50_single_frame_{family}-*/*.npz"))
                        if not p.name.endswith(".partial.npz")}
-        splits = json.loads(ROAD_SPLITS.read_text(encoding="utf-8"))
+        try:
+            splits = json.loads(ROAD_SPLITS.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"Could not load the road seed splits from {ROAD_SPLITS}: {error}") from error
         self.excluded_seeds = {seed for group in ("train", "validation", "test") for seed in splits[group]}
         self.road_layout = None
         self.simulator = None
@@ -217,6 +220,7 @@ class Handler(SimpleHTTPRequestHandler):
                     with closing(capture_frames(hwnd)) as frames:
                         for jpeg in frames:
                             self.wfile.write(b"data: " + b64encode(jpeg) + b"\n\n")
+                            self.wfile.flush()
                     message = "DonkeySim 窗口已关闭。"
                 except TimeoutError:
                     message = "窗口没有新画面。请恢复 DonkeySim 窗口后重试。"
